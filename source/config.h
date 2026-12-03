@@ -104,9 +104,10 @@ extern int screen_height;
 typedef struct {
   int screen_width;   // -1 = auto (1080p docked / 720p handheld)
   int screen_height;
-  int boost;          // 0 = boost during boot only (default); 1 = always boosted;
-                      // 2 = old adaptive rule. Boost also throttles the GPU to
-                      // minimum -- see the comment above main()'s step loop.
+  int boost;          // 0 = boost while loading (default); 1 = always boosted;
+                      // 2 = old adaptive rule; 3 = boot only. Boost also
+                      // throttles the GPU to minimum -- see the comment above
+                      // main()'s step loop.
   int audio_backend;  // AUDIO_BACKEND_*
   int enable_fmod;    // 0 = stub the FMOD GDExtension entirely (silent, boots)
   int enable_spine;   // 0 = stub the Spine GDExtension entirely (no characters)

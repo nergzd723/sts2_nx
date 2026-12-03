@@ -938,31 +938,43 @@ static void game_thread_fn(void *arg) {
   int frames = 0;
   int paused = 0;
   int announced_pad = 0;
-  // CPU boost, and why it is now released for good once the game renders.
+  // CPU boost: for loading, never for rendering.
   //
   // cpu_boost(1) is ApmCpuBoostMode_FastLoad, which libnx documents as "Boost
   // CPU. Additionally, throttle GPU to minimum" -- 1785 MHz CPU, 76.8 MHz GPU.
-  // Right for boot (module loading, the ASTC bake, managed startup are all CPU)
-  // and wrong for rendering.
+  // Right while loading (module loads, the ASTC bake, managed startup, scene
+  // loads, shader compiles are all CPU) and wrong while rendering.
   //
   // The old rule re-armed it on any step over 50 ms and released it only after
-  // 600 consecutive faster steps. With the GPU at its minimum clock a
-  // GPU-bound frame is easily over 50 ms, so the release condition could stop
-  // being reachable: the game stays at minimum GPU clock and runs slowly. That
-  // matches what a hardware run on the Vulkan path reported.
+  // 600 consecutive faster steps. At minimum GPU clock a GPU-bound frame is
+  // easily over 50 ms, so the release could become unreachable. On hardware
+  // the GPU sat at 76.8 MHz and the game ran slowly.
   //
-  //   boost 0 (default)  boosted through boot; released permanently after
-  //                      BOOST_RELEASE_CALM non-stall steps or BOOST_RELEASE_MS
-  //                      after the first step, whichever comes first. Stalls
-  //                      never re-arm it: a shader compile is slower at stock
-  //                      CPU clock, but the GPU is not crippled afterwards.
+  // So "loading" is now told apart from "a slow frame" by size, and the boost
+  // cannot stick:
+  //
+  //   arm      on a step of BOOST_LOAD_STEP_MS or more. Loading and shader
+  //            compiles block the step for that long; a frame that is merely
+  //            slow because the GPU is throttled does not.
+  //   release  once BOOST_QUIET_MS pass without such a step.
+  //   cap      never held for more than BOOST_MAX_MS at a stretch, followed by
+  //            at least BOOST_COOLDOWN_MS at stock clocks -- so even if the
+  //            size test is ever wrong, the GPU gets its clock back.
+  //
+  //   boost 0 (default)  the rule above.
   //   boost 1            always boosted (so the GPU is always at minimum).
   //   boost 2            the old adaptive rule, for comparison.
-  #define BOOST_RELEASE_CALM 60
-  #define BOOST_RELEASE_MS   30000
+  //   boost 3            boot only: released after 60 non-stall steps or 30 s
+  //                      after the first step, then never re-armed.
+  #define BOOST_LOAD_STEP_MS 250
+  #define BOOST_QUIET_MS     1500
+  #define BOOST_MAX_MS       30000
+  #define BOOST_COOLDOWN_MS  5000
   int boosted = 1; // main() starts boosted for load
   int calm_frames = 0;
-  const u64 loop_start_tick = armGetSystemTick();
+  u64 boost_since_tick = armGetSystemTick();
+  u64 last_load_step_tick = boost_since_tick;
+  u64 boost_cooldown_until = 0;
 
   while (s_game_running && !jni_quit_requested) {
     if (!s_focused) {
@@ -1168,16 +1180,39 @@ static void game_thread_fn(void *arg) {
       // The old adaptive rule (see the comment above the loop).
       if (stall && !boosted) { cpu_boost(1); boosted = 1; }
       else if (!stall && boosted && calm_frames > 600) { cpu_boost(0); boosted = 0; }
-    } else if (config.boost == 0 && boosted) {
-      const u64 since_ms = armTicksToNs(armGetSystemTick() - loop_start_tick) / 1000000ull;
-      if (calm_frames >= BOOST_RELEASE_CALM || since_ms >= BOOST_RELEASE_MS) {
-        cpu_boost(0);
-        boosted = 0;
-        debugPrintf("[boost] released at frame %d (%llu ms in, %d calm): stock clocks, "
-                    "GPU no longer throttled\n", frames, (unsigned long long)since_ms,
-                    calm_frames);
-        if (s_stats) {
-          fprintf(s_stats, "boost released at frame %d\n", frames);
+    } else if (config.boost == 0 || config.boost == 3) {
+      const u64 now = armGetSystemTick();
+      const int load_step = step_ms >= BOOST_LOAD_STEP_MS;
+      if (load_step) last_load_step_tick = now;
+
+      if (boosted) {
+        const u64 held_ms  = armTicksToNs(now - boost_since_tick) / 1000000ull;
+        const u64 quiet_ms = armTicksToNs(now - last_load_step_tick) / 1000000ull;
+        const int capped = held_ms >= BOOST_MAX_MS;
+        const int done = (config.boost == 3) ? (calm_frames >= 60 || capped)
+                                             : (quiet_ms >= BOOST_QUIET_MS || capped);
+        if (done) {
+          cpu_boost(0);
+          boosted = 0;
+          if (capped)
+            boost_cooldown_until = now + armNsToTicks(BOOST_COOLDOWN_MS * 1000000ull);
+          debugPrintf("[boost] off at frame %d after %llu ms%s\n", frames,
+                      (unsigned long long)held_ms, capped ? " (cap reached)" : "");
+          if (s_stats && frames < 100000) {
+            fprintf(s_stats, "boost off  frame %d (held %llu ms%s)\n", frames,
+                    (unsigned long long)held_ms, capped ? ", cap" : "");
+            fflush(s_stats);
+          }
+        }
+      } else if (config.boost == 0 && load_step && now >= boost_cooldown_until) {
+        cpu_boost(1);
+        boosted = 1;
+        boost_since_tick = now;
+        debugPrintf("[boost] on at frame %d (step %llu ms)\n", frames,
+                    (unsigned long long)step_ms);
+        if (s_stats && frames < 100000) {
+          fprintf(s_stats, "boost on   frame %d (step %llu ms)\n", frames,
+                  (unsigned long long)step_ms);
           fflush(s_stats);
         }
       }
