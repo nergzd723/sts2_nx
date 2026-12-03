@@ -155,7 +155,7 @@ int read_config(const char *file) {
   config.nvk_mem_stream_uncached = 0;
   config.nvk_mapped_completion = 0;
   config.copy_guard = 0;
-  config.original_modeldb = 0;
+  config.original_modeldb = 1;  // the game's own Init; see config.h
   config.thread_stack_kb = 1024;
   config.gc_region_range_mb = 384;
   config.gpu_arena_mb = 0;

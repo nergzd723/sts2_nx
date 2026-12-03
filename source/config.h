@@ -260,8 +260,18 @@ typedef struct {
   // heap_canary too for the overrun check to mean anything.
   int copy_guard;
 
-  // 1 = run the stock ModelDb.Init instead of STS2Switch's two-phase
-  // replacement. A/B test for the incomplete content database seen in run 15.
+  // 1 (default) = run the game's own ModelDb.Init. 0 = STS2Switch's two-phase
+  // replacement, ported from the Android launcher, which worked around
+  // circular dependencies between model types on game v0.107.1.
+  //
+  // Default flipped after a hardware run on a later Steam build. There the
+  // replacement constructed 0/1660 models: model constructors now register
+  // themselves without going through ModelDb.Contains, so its trick of
+  // suppressing Contains no longer prevents the duplicate, and every one threw
+  //   DuplicateModelException: ModelDb already contains ID X mapped to type T,
+  //   but you are trying to map it to type T
+  // and the game then crashed on the unconstructed objects. The stock Init
+  // booted on the same build. Set 0 only for an older game version.
   int original_modeldb;
 
   // Minimum stack for engine threads, in KB. 1024 matches bionic's default,
