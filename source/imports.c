@@ -1764,7 +1764,7 @@ static const DynLibFunction dynlib_functions[] = {
   { "setbuf", (uintptr_t)&setbuf_fake },
   { "rewind", (uintptr_t)&rewind_fake },
   { "fileno", (uintptr_t)&fileno_fake },
-  { "fcntl", (uintptr_t)&fcntl },
+  { "fcntl", (uintptr_t)&sts2_fcntl },   // bionic cmd numbers; console dups. See libc_shim.c
   { "fsync", (uintptr_t)&fsync },
   { "fstat", (uintptr_t)&fstat_fake },
   { "stat", (uintptr_t)&stat_fake },

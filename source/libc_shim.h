@@ -54,6 +54,12 @@ int sts2_pipe2(int fds[2], int flags);
 int sts2_is_fake_pipe_fd(int fd);
 int sts2_fake_pipe_is_write_end(int fd);
 
+// fcntl with bionic command numbers. A dup of 0/1/2 (how .NET opens
+// Console.Out/Error/In) returns a synthetic console fd; see libc_shim.c.
+int sts2_fcntl(int fd, int cmd, ...);
+// For a synthetic console fd: the stream it copies (0, 1 or 2). Else -1.
+int sts2_console_dup_stream(int fd);
+
 int sigemptyset_fake(void *set);
 int pthread_sigmask_fake(int how, const void *set, void *oldset);
 

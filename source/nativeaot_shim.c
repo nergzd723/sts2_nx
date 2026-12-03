@@ -263,6 +263,16 @@ ssize_t sts2_write_hook(int fd, const void *buf, size_t count) {
     if (!sts2_fake_pipe_is_write_end(fd)) { errno = EBADF; return -1; }
     return (ssize_t)count;
   }
+  // Console.Out/Error (libc_shim.c, sts2_fcntl): write through to the stream
+  // the fd copies, mirrored like a direct fd 1/2 write. Never fails -- there
+  // is no console here to fail on, and a failed Console.WriteLine throws.
+  const int stream = sts2_console_dup_stream(fd);
+  if (stream >= 0) {
+    if ((stream == 1 || stream == 2) && buf && count)
+      debugPrintf("[fd%d] %.*s\n", stream, (int)count, (const char *)buf);
+    const ssize_t r = write(stream, buf, count);
+    return r < 0 ? (ssize_t)count : r;
+  }
   if ((fd == 1 || fd == 2) && buf && count)
     debugPrintf("[fd%d] %.*s\n", fd, (int)count, (const char *)buf);
   return write(fd, buf, count);

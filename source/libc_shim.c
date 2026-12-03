@@ -649,6 +649,89 @@ int sts2_pipe2(int fds[2], int flags) {
 }
 int sts2_pipe(int fds[2]) { return sts2_pipe2(fds, 0); }
 
+// Console duplicates: fcntl(0/1/2, F_DUPFD[_CLOEXEC]).
+//
+// .NET does not write Console.Out to fd 1 itself. ConsolePal opens it as
+// Dup(STDOUT_FILENO), and SystemNative_Dup is fcntl(fd, F_DUPFD_CLOEXEC, 0)
+// with BIONIC's command number, 1030. "fcntl" went straight to libnx, which
+// does not know 1030; the descriptor it handed back failed every write with
+// EBADF, so the first Console.WriteLine threw. On hardware that was Sentry's
+// module initializer -- Sentry.Godot.Internal.SentryGodotInitializer.AutoInit,
+// which reports "GDExtension not loaded" via Console.WriteLine -- dying before
+// any game code ran:
+//
+//   System.UnauthorizedAccessException: Access to the path is denied.
+//    ---> System.IO.IOException: Bad file number
+//      at System.ConsolePal.Write(SafeFileHandle fd, ...)
+//      ...
+//      at Sentry.Godot.Internal.SentryGodotInitializer.AutoInit()
+//
+// A dup of 0/1/2 becomes a synthetic fd that remembers which stream it copies.
+// sts2_write_hook writes through to that stream (so Console output lands in
+// sts2_debug.log as [fd1]/[fd2]) and never reports failure: there is no real
+// console on this machine to fail on. Reads see end-of-file.
+//
+// fd = BASE + (serial << 2) + stream.
+#define CONSOLE_DUP_FD_BASE  0x7F20000
+#define CONSOLE_DUP_FD_LIMIT 0x7F30000
+static int s_console_dup_next;
+
+int sts2_console_dup_stream(int fd) {
+  if (fd < CONSOLE_DUP_FD_BASE || fd >= CONSOLE_DUP_FD_LIMIT) return -1;
+  return (fd - CONSOLE_DUP_FD_BASE) & 3;
+}
+
+// bionic's numbering. newlib agrees on F_DUPFD..F_SETFL (0-4) but not on
+// F_DUPFD_CLOEXEC (14 there, 1030 here).
+#define BIONIC_F_DUPFD          0
+#define BIONIC_F_GETFD          1
+#define BIONIC_F_SETFD          2
+#define BIONIC_F_GETFL          3
+#define BIONIC_F_SETFL          4
+#define BIONIC_F_DUPFD_CLOEXEC  1030
+#define BIONIC_O_RDONLY         0
+#define BIONIC_O_WRONLY         1
+
+int sts2_fcntl(int fd, int cmd, ...) {
+  va_list ap;
+  va_start(ap, cmd);
+  const long arg = va_arg(ap, long);   // unused by the GET commands; harmless
+  va_end(ap);
+
+  const int stream = (fd >= 0 && fd <= 2) ? fd : sts2_console_dup_stream(fd);
+  const int synthetic = sts2_console_dup_stream(fd) >= 0 ||
+                        sts2_is_fake_pipe_fd(fd) || sts2_is_urandom_fd(fd);
+
+  if (cmd == BIONIC_F_DUPFD || cmd == BIONIC_F_DUPFD_CLOEXEC) {
+    if (stream >= 0) {
+      const int n = __atomic_fetch_add(&s_console_dup_next, 1, __ATOMIC_RELAXED);
+      if (CONSOLE_DUP_FD_BASE + (n << 2) + 3 >= CONSOLE_DUP_FD_LIMIT) {
+        errno = EMFILE;
+        return -1;
+      }
+      const int nfd = CONSOLE_DUP_FD_BASE + (n << 2) + stream;
+      debugPrintf("[fcntl] dup(%d) -> console fd %#x (writes go to fd %d)\n",
+                  fd, nfd, stream);
+      return nfd;
+    }
+    if (synthetic) { errno = EINVAL; return -1; }   // pipes, urandom: never dup'd
+    return dup(fd);   // a real file: libsysbase's dup understands its handles
+  }
+
+  // Everything else on our own fds is answered here; newlib never issued them.
+  if (synthetic) {
+    if (cmd == BIONIC_F_GETFL) {
+      if (sts2_console_dup_stream(fd) >= 1 || sts2_fake_pipe_is_write_end(fd))
+        return BIONIC_O_WRONLY;
+      return BIONIC_O_RDONLY;
+    }
+    return 0;   // F_GETFD/F_SETFD/F_SETFL/locks: nothing to change
+  }
+
+  // Real fds: unchanged from before -- straight to libnx.
+  return fcntl(fd, cmd, arg);
+}
+
 // chdir.
 //
 // Every other path-taking POSIX call in the import table goes through a
@@ -1107,6 +1190,7 @@ ssize_t read_fake(int fd, void *dst, size_t count) {
     if (sts2_fake_pipe_is_write_end(fd)) { errno = EBADF; return -1; }
     return 0;   // end-of-file: nothing is ever written to a fake pipe
   }
+  if (sts2_console_dup_stream(fd) >= 0) return 0;   // console input: always EOF
   ObbFd *o = obb_find(fd);
   if (!o) return read(fd, dst, count);
   mutexLock(&o->lock);
@@ -1146,7 +1230,10 @@ off_t lseek_fake(int fd, off_t off, int whence) {
   // fail, because a caller that treats -1 as "this fd is broken" will discard
   // it. Reporting position 0 is what a real character device does.
   if (fd == URANDOM_FD) return 0;
-  if (sts2_is_fake_pipe_fd(fd)) { errno = ESPIPE; return -1; }   // as a real pipe
+  if (sts2_is_fake_pipe_fd(fd) || sts2_console_dup_stream(fd) >= 0) {
+    errno = ESPIPE;   // as a real pipe or terminal
+    return -1;
+  }
   ObbFd *o = obb_find(fd);
   if (!o) return lseek(fd, off, whence);
   mutexLock(&o->lock);
@@ -1162,6 +1249,7 @@ off_t lseek_fake(int fd, off_t off, int whence) {
 int close_fake(int fd) {
   if (fd == URANDOM_FD) return 0;
   if (sts2_is_fake_pipe_fd(fd)) return 0;
+  if (sts2_console_dup_stream(fd) >= 0) return 0;   // never closes the real 0/1/2
   ObbFd *o = obb_find(fd);
   if (o) { mutexLock(&s_obb_table_lock); o->fd = -1; mutexUnlock(&s_obb_table_lock); }
   return close(fd);
