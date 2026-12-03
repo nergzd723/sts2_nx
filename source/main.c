@@ -1929,6 +1929,14 @@ int main(void) {
     // Unlike push_sync these are plausible FIXES rather than instruments: if
     // the hang is a coherency race, uncached mappings remove it. They cost
     // bandwidth, not correctness, so leaving one on is survivable if it works.
+    //
+    // CAVEAT, from reading mesa-switch rather than from hardware: all three
+    // already DEFAULT TO ON in the driver (debug_get_bool_option(..., true)
+    // in 26.2.0 and 26.3.1), so setting them to "1" changes nothing. And from
+    // mesa-switch 26.2.4 the two *_CPU_UNCACHED names are gone, merged into
+    // NVK_SWITCH_CPU_WRITE_MEM_UNCACHED (also default on). The only setting
+    // that changes behaviour is "0", e.g. NVK_SWITCH_MAPPED_COMPLETION=0 to
+    // fall back to native-fence completion.
     if (config.nvk_cmd_mem_uncached)
       setenv("NVK_SWITCH_CMD_MEM_CPU_UNCACHED", "1", 1);
     if (config.nvk_mem_stream_uncached)

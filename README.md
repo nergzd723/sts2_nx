@@ -20,17 +20,23 @@ https://github.com/Ekyso/StS2-Launcher
 You need latest .apk (v0.3.14) from Cinderbox Discord
 
 ```
-sdmc:/switch/sls2_nx
+sdmc:/switch/sts2_nx          <- any folder name under /switch/ works
 ├── sts2.nro
-├── sts2.pck                                            <- from your Steam install
+├── sts2.pck                                            <- Steam: SlayTheSpire2.pck, RENAMED
 ├── libgodot_android.so                                 <- from your APK: lib/arm64-v8a/
 ├── libc++_shared.so                                    <- from your APK: lib/arm64-v8a/
 ├── libGodotFmod.android.template_release.arm64.so      <- from your APK: lib/arm64-v8a/
 ├── libspine_godot.android.template_release.arm64.so    <- from your APK: lib/arm64-v8a/
+├── libfmod.so                                          <- from your APK: assets/native/  (NOT lib/)
+├── libfmodstudio.so                                    <- from your APK: assets/native/  (NOT lib/)
 ├── libsts2.so                                          <- built; see Building
-├── assets/                                             <- from your APK
+├── assets/                                             <- from your APK (the whole folder)
 └── save/                                               <- created on first boot
 ```
+
+Launch it from the Homebrew Menu opened by **holding R while starting a
+game** (title takeover), not from the Album. Album/applet mode gets a few
+hundred MB of RAM; the engine modules alone need ~204 MB contiguous.
 # Building AOT payload
 
 # Building `libsts2.so Only` V0.107.1 tested
@@ -51,13 +57,20 @@ this turns your copy into the file the port needs.
 need one file out of it. If you have the `.apk`, rename it to `.zip` and
 extract it like any other zip — Windows will do this from the right-click menu.
  
-**3. Docker Desktop.** Free, from <https://www.docker.com/products/docker-desktop/>.
+**3. Python 3 with the `lz4` module.** `GodotSharp.dll` is LZ4-compressed
+inside the APK's `libassembly-store.so`, and Step 2 runs a Python script to
+unpack it. Install Python from <https://www.python.org/> (tick *Add to PATH*),
+then in PowerShell: `python -m pip install lz4`. Without it, Step 2 only
+prints a yellow warning and silently keeps Steam's `GodotSharp.dll`, which is
+the wrong one.
+
+**4. Docker Desktop.** Free, from <https://www.docker.com/products/docker-desktop/>.
  
 Install it and **restart your PC when it asks**. Open Docker Desktop once and
 wait until it says *Engine running* in the bottom-left corner. Leave it open
 while you work. If it asks to install WSL2, say yes and let it finish.
  
-**4. This project's folder**, unzipped somewhere without spaces in the path.
+**5. This project's folder**, unzipped somewhere without spaces in the path.
 `C:\devkitPro\sts2_nx` is a good choice. `C:\Users\Your Name\Desktop\sts2 nx`
 is not — the space will break the build in a confusing way.
  
@@ -155,7 +168,7 @@ C:\devkitPro\sts2_nx\dist\libsts2.so
 Copy it to your SD card, next to `sts2.nro`:
  
 ```
-sdmc:/switch/sls2_nx/libsts2.so
+sdmc:/switch/sts2_nx/libsts2.so
 ```
 
 
@@ -172,10 +185,33 @@ file and skip it. This will take 20-30 minutes.
 
 ```
 pacman -S switch-dev
-pacman -S switch-mesa switch-libdrm_nouveau switch-libpng switch-zlib \
-          switch-libwebp switch-zstd switch-libelf switch-libexpat
+pacman -S switch-libpng switch-zlib switch-libwebp switch-zstd switch-libexpat
+```
+
+and the **Horizon Mesa SDK** (NVK Vulkan + NVC0 GL/GLES/EGL), which is not a
+devkitPro package. It comes from
+[mesa-switch](https://github.com/danfromtico/mesa-switch). Its newest version
+is **Mesa 26.3.1**. Nobody publishes it prebuilt, so build it with
+`./build-unified.sh` (MSYS2 only; see that repo's `README.rst` and
+`docs/switch-opengl.rst`). That writes
+`dist/mesa-26.3.1-switch-unified-horizon-sdk.zip`. Install it from the devkitPro
+MSYS shell, **after** any pacman installs:
+
+```
+cd / && unzip -o mesa-26.3.1-switch-unified-horizon-sdk.zip
 make
 ```
+
+Do **not** install devkitPro's `switch-mesa` (Mesa 20.1, no Vulkan). It writes
+`libEGL.a`, `libGLESv2.a`, `libglapi.a` and the GL headers into the same
+`portlibs/switch` directory, so installing or upgrading it after the zip
+silently replaces the SDK's GL libraries with the old ones. If you already
+have it, run `pacman -R switch-mesa` and unzip the SDK again.
+`switch-libdrm_nouveau` is not needed either: mesa-switch carries its own
+Horizon GPU backend, and the wrapper no longer links `-ldrm_nouveau`.
+
+After you switch Mesa versions, delete `save/cache/mesa/` on the SD card so
+the shader cache is rebuilt by the new compiler.
 
 ## Credits
 

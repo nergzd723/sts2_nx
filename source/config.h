@@ -247,6 +247,9 @@ typedef struct {
   //
   // Try cmd_mem_uncached first: command memory is the one the GPFIFO
   // prefetches from.
+  //
+  // NOTE: mesa-switch already enables all three by default, so 1 here is a
+  // no-op; see the caveat in main().
   int nvk_cmd_mem_uncached;
   int nvk_mem_stream_uncached;
   int nvk_mapped_completion;

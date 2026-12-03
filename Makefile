@@ -72,7 +72,14 @@ LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) \
 # libpng: nx_pointer.c decodes an optional <data_root>/cursor.png for the
 # on-screen cursor. -lpng must precede -lz (png depends on it).
 #
-# Vulkan (Mesa 26.2.0 for Horizon: NVK + wsi_switch over NWindow).
+# Vulkan (mesa-switch for Horizon: NVK + wsi_switch over NWindow).
+#
+# Source: https://github.com/danfromtico/mesa-switch -- build-unified.sh writes
+# dist/mesa-<ver>-switch-unified-horizon-sdk.zip. There are no prebuilt
+# releases; you build the SDK yourself. Tested here with 26.2.0; 26.3.1 (the
+# newest upstream Mesa as of 2026-12) has the same interface this wrapper uses:
+# loaderless vk* exports, vkCreateViSurfaceNN, nvk_loaderless_*,
+# glsl_type_singleton_init_or_ref.
 #
 # STATIC archives, so they link into the .nro -- there is no libvulkan.so to
 # dlopen, which is why vulkan_shim.c hands the engine a sentinel handle.
@@ -101,7 +108,9 @@ ifeq ($(wildcard $(VULKAN_HEADER)),)
   $(warning )
   $(warning Mesa Vulkan headers not found at $(VULKAN_HEADER))
   $(warning Install the Horizon Mesa package from the MSYS shell:)
-  $(warning     cd / && unzip -o mesa-26_2_0-switch-unified-horizon-sdk.zip)
+  $(warning     cd / && unzip -o mesa-26.3.1-switch-unified-horizon-sdk.zip)
+  $(warning Build that zip from https://github.com/danfromtico/mesa-switch)
+  $(warning with ./build-unified.sh; nobody publishes it prebuilt.)
   $(warning /opt/devkitpro is a mount for C:\devkitPro -- extracting from)
   $(warning PowerShell to C:\ puts it in C:\opt\devkitpro\ where nothing looks.)
   $(warning )
@@ -159,7 +168,7 @@ VULKAN_DEPS := -lexpat -lzstd -lstdc++
 # We still want GLES available as a runtime fallback, so instead libvulkan
 # comes FIRST. Every shared Mesa symbol then resolves from the unified archive,
 # consistently, and libEGL contributes only the EGL entry points that
-# libvulkan does not define. Both are the same Mesa 26.2.0 build, so the
+# libvulkan does not define. Both come from the same mesa-switch SDK, so the
 # shared core is the same code -- the problem was never the code, only which
 # copy of its static state got used.
 # --start-group, because the dependency is CIRCULAR.
@@ -179,11 +188,18 @@ VULKAN_DEPS := -lexpat -lzstd -lstdc++
 # NVK and everything it calls must agree on ONE static glsl_type_cache.
 # Getting a mix is what produced the NULL linear context in
 # glsl_interface_type.
+#
+# No -ldrm_nouveau. mesa-switch's GL winsys implements the libdrm_nouveau API
+# itself (src/gallium/winsys/nouveau/switch) over its own Horizon GPU backend,
+# and nothing in source/ calls nouveau_* directly. Upstream says as much: "No
+# library of that name is linked" (mesa-switch e008cab0). Listed after the
+# group, devkitPro's archive could only ever supply a nouveau_* symbol the SDK
+# itself failed to define -- and then it would be devkitPro's unrelated
+# nvgpu-ioctl implementation mixed into Mesa's. Better to fail the link.
 LIBS	:= -lwebp -Wl,--start-group \
 			$(VULKAN_LIB) \
 			-lGLESv2 -lEGL -lglapi \
 			-Wl,--end-group \
-			-ldrm_nouveau \
 			$(VULKAN_DEPS) \
 			-lpng -lz -lnx -lm
 
