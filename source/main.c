@@ -938,11 +938,31 @@ static void game_thread_fn(void *arg) {
   int frames = 0;
   int paused = 0;
   int announced_pad = 0;
-  // adaptive CPU boost: shader compilation and level loads are CPU-bound
-  // stalls on mesa/nouveau. Any slow step re-arms the boost; it drops only
-  // after ~10 s of smooth frames. Boot naturally keeps it armed throughout.
+  // CPU boost, and why it is now released for good once the game renders.
+  //
+  // cpu_boost(1) is ApmCpuBoostMode_FastLoad, which libnx documents as "Boost
+  // CPU. Additionally, throttle GPU to minimum" -- 1785 MHz CPU, 76.8 MHz GPU.
+  // Right for boot (module loading, the ASTC bake, managed startup are all CPU)
+  // and wrong for rendering.
+  //
+  // The old rule re-armed it on any step over 50 ms and released it only after
+  // 600 consecutive faster steps. With the GPU at its minimum clock a
+  // GPU-bound frame is easily over 50 ms, so the release condition could stop
+  // being reachable: the game stays at minimum GPU clock and runs slowly. That
+  // matches what a hardware run on the Vulkan path reported.
+  //
+  //   boost 0 (default)  boosted through boot; released permanently after
+  //                      BOOST_RELEASE_CALM non-stall steps or BOOST_RELEASE_MS
+  //                      after the first step, whichever comes first. Stalls
+  //                      never re-arm it: a shader compile is slower at stock
+  //                      CPU clock, but the GPU is not crippled afterwards.
+  //   boost 1            always boosted (so the GPU is always at minimum).
+  //   boost 2            the old adaptive rule, for comparison.
+  #define BOOST_RELEASE_CALM 60
+  #define BOOST_RELEASE_MS   30000
   int boosted = 1; // main() starts boosted for load
   int calm_frames = 0;
+  const u64 loop_start_tick = armGetSystemTick();
 
   while (s_game_running && !jni_quit_requested) {
     if (!s_focused) {
@@ -1132,16 +1152,35 @@ static void game_thread_fn(void *arg) {
     }
     const u64 step_ms = armTicksToNs(armGetSystemTick() - t0) / 1000000ull;
 
-    if (step_ms > 50) { // stall (shader compile / load): burst the CPU
+    const int stall = step_ms > 50;   // shader compile / load / slow frame
+    if (stall) {
       calm_frames = 0;
-      if (!boosted) { cpu_boost(1); boosted = 1; }
       if (step_ms > 100 && announced_pad && s_stats && frames < 100000) {
-        fprintf(s_stats, "stall %4llu ms  frame %d\n", (unsigned long long)step_ms, frames);
+        fprintf(s_stats, "stall %4llu ms  frame %d%s\n", (unsigned long long)step_ms,
+                frames, boosted ? "  (boosted: GPU at minimum)" : "");
         fflush(s_stats); // we already dropped frames; one tiny write is noise
       }
-    } else if (!config.boost && boosted && ++calm_frames > 600) { // ~10 s smooth -> stock clocks
-      cpu_boost(0);
-      boosted = 0;
+    } else {
+      calm_frames++;
+    }
+
+    if (config.boost == 2) {
+      // The old adaptive rule (see the comment above the loop).
+      if (stall && !boosted) { cpu_boost(1); boosted = 1; }
+      else if (!stall && boosted && calm_frames > 600) { cpu_boost(0); boosted = 0; }
+    } else if (config.boost == 0 && boosted) {
+      const u64 since_ms = armTicksToNs(armGetSystemTick() - loop_start_tick) / 1000000ull;
+      if (calm_frames >= BOOST_RELEASE_CALM || since_ms >= BOOST_RELEASE_MS) {
+        cpu_boost(0);
+        boosted = 0;
+        debugPrintf("[boost] released at frame %d (%llu ms in, %d calm): stock clocks, "
+                    "GPU no longer throttled\n", frames, (unsigned long long)since_ms,
+                    calm_frames);
+        if (s_stats) {
+          fprintf(s_stats, "boost released at frame %d\n", frames);
+          fflush(s_stats);
+        }
+      }
     }
 
     frames++;
