@@ -1,0 +1,83 @@
+# Dockerfile.mesa -- toolchain for building the Horizon Mesa SDK on Linux.
+#
+# The NRO links Mesa statically: NVK (Vulkan) plus NVC0/Zink (GL, GLES, EGL)
+# from https://github.com/danfromtico/mesa-switch. Upstream packages that as
+# mesa-<ver>-switch-unified-horizon-sdk.zip, but its build-unified.sh refuses
+# to run anywhere but MSYS2 on Windows, and its Docker path (build-switch.sh)
+# builds the Vulkan half only. scripts/build-mesa-sdk.sh drives this image to
+# produce the same zip on Linux.
+#
+# The toolchain below is upstream's own Docker.rust, plus the two things the
+# unified build needs on top: the aarch64-unknown-linux-gnu Rust std (what
+# build-unified.sh compiles NAK's Rust against) and zip/python for packaging.
+#
+# BASE is overridable so a build behind a TLS-inspecting proxy can start from
+# an image that trusts the proxy's CA. Nothing else should need it.
+ARG BASE=devkitpro/devkita64:latest
+FROM ${BASE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-pip python3-setuptools python3-wheel \
+        ninja-build pkg-config flex bison curl git cmake ca-certificates \
+        libclang-dev clang \
+        llvm-15-dev libllvmspirvlib-15-dev libclc-15-dev libclang-15-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --break-system-packages meson mako pyyaml packaging
+
+# SPIRV-Tools >= 2024.1 for mesa_clc; bookworm ships 2023.1. Same pin as
+# upstream's Docker.rust.
+RUN git clone --depth 1 --branch vulkan-sdk-1.3.290.0 \
+        https://github.com/KhronosGroup/SPIRV-Tools.git /tmp/spirv-tools \
+ && git clone --depth 1 --branch vulkan-sdk-1.3.290.0 \
+        https://github.com/KhronosGroup/SPIRV-Headers.git /tmp/spirv-tools/external/spirv-headers \
+ && cmake -S /tmp/spirv-tools -B /tmp/spirv-tools/build \
+        -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON \
+ && cmake --build /tmp/spirv-tools/build -j"$(nproc)" \
+ && cmake --install /tmp/spirv-tools/build \
+ && rm -rf /tmp/spirv-tools
+
+# Rust. NAK (NVK's shader compiler) is Rust; on Switch it is compiled against
+# the aarch64-unknown-linux-gnu std, which is what build-unified.sh selects via
+# MESA_SWITCH_RUST_TARGET. bindgen and cbindgen generate NAK's C bindings.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain stable \
+ && /root/.cargo/bin/rustup target add aarch64-unknown-linux-gnu \
+ && /root/.cargo/bin/cargo install --locked bindgen-cli cbindgen
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+# Remove devkitPro's own Mesa 20.1 and libdrm_nouveau portlibs.
+#
+# Both put headers in portlibs/switch/include -- EGL/, GL/, GLES*/, KHR/ and a
+# libdrm-1.0 nouveau.h -- and the cross file puts that directory on every
+# compile line. mesa-switch carries its own copies (the GL winsys vendors the
+# nouveau.h it implements, with a different nouveau_device_new), so a stale
+# one found first is at best confusing and at worst a silent ABI mismatch.
+# -Rdd: other portlibs in the image (SDL2, glfw) depend on switch-mesa;
+# nothing built here uses them.
+RUN for p in switch-mesa switch-libdrm_nouveau; do \
+        if dkp-pacman -Q "$p" >/dev/null 2>&1; then dkp-pacman -Rdd --noconfirm "$p"; fi; \
+    done
+
+# meson probes for libdl/librt/libutil; newlib has none. Empty archives, as in
+# upstream's build-switch.sh.
+RUN printf 'void __mesa_switch_stub_lib(void) {}\n' > /tmp/stub.c \
+ && /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc -c /tmp/stub.c -o /tmp/stub.o \
+ && for L in dl rt util; do \
+        [ -f /opt/devkitpro/portlibs/switch/lib/lib$L.a ] || \
+        /opt/devkitpro/devkitA64/bin/aarch64-none-elf-ar rcs /opt/devkitpro/portlibs/switch/lib/lib$L.a /tmp/stub.o; \
+    done \
+ && rm -f /tmp/stub.c /tmp/stub.o
+
+# bindgen's clang wants the versioned resource dir under its major version.
+RUN if [ ! -d /usr/lib/llvm-15/lib/clang/15/include ]; then \
+        mkdir -p /usr/lib/llvm-15/lib/clang/15 && \
+        ln -sf "$(ls -d /usr/lib/llvm-15/lib/clang/15.*/include | head -1)" /usr/lib/llvm-15/lib/clang/15/include; \
+    fi
+
+COPY mesa-sdk-entry.sh /usr/local/bin/mesa-sdk-entry.sh
+RUN sed -i 's/\r$//' /usr/local/bin/mesa-sdk-entry.sh && chmod +x /usr/local/bin/mesa-sdk-entry.sh
+
+ENTRYPOINT ["/usr/local/bin/mesa-sdk-entry.sh"]

@@ -191,11 +191,17 @@ pacman -S switch-libpng switch-zlib switch-libwebp switch-zstd switch-libexpat
 and the **Horizon Mesa SDK** (NVK Vulkan + NVC0 GL/GLES/EGL), which is not a
 devkitPro package. It comes from
 [mesa-switch](https://github.com/danfromtico/mesa-switch). Its newest version
-is **Mesa 26.3.1**. Nobody publishes it prebuilt, so build it with
-`./build-unified.sh` (MSYS2 only; see that repo's `README.rst` and
-`docs/switch-opengl.rst`). That writes
-`dist/mesa-26.3.1-switch-unified-horizon-sdk.zip`. Install it from the devkitPro
-MSYS shell, **after** any pacman installs:
+is **Mesa 26.3.1**. Nobody publishes it prebuilt, so you build it:
+
+- **Linux (x86_64):** `./scripts/build-mesa-sdk.sh` in this repo. It needs only
+  git and Docker, and builds the same thing as upstream's script in a container.
+  It hasn't been run end to end yet; see the note at the top of the script.
+- **Windows:** `./build-unified.sh` in the mesa-switch checkout, from MSYS2
+  (see that repo's `README.rst` and `docs/switch-opengl.rst`).
+
+Either way you get `dist/mesa-26.3.1-switch-unified-horizon-sdk.zip`. On
+Windows, install it from the devkitPro MSYS shell, **after** any pacman
+installs:
 
 ```
 cd / && unzip -o mesa-26.3.1-switch-unified-horizon-sdk.zip
