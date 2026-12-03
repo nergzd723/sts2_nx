@@ -2,6 +2,13 @@
 .SUFFIXES:
 #---------------------------------------------------------------------------------
 
+# A step that fails must not leave its half-written output behind. Without
+# this, an interrupted link left a truncated sts2.elf, elf2nro then wrote a
+# broken sts2.nro and failed, and the next `make` saw that sts2.nro as newer
+# than its inputs and reported "Nothing to be done" -- with a file that
+# cannot boot.
+.DELETE_ON_ERROR:
+
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
 endif
