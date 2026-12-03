@@ -28,6 +28,7 @@
 #include "util.h"
 #include "nativeaot_shim.h"
 #include "imports.h" // extern so_module dotnet_mod; (dso_offset below)
+#include "libc_shim.h" // fake pipe fds (sts2_write_hook, pipe2)
 
 // ---------------------------------------------------------------------------
 // abort/exit/write logging hooks.
@@ -257,6 +258,11 @@ char *sts2_getenv_hook(const char *name) {
 // fd 1/2 into sts2_debug.log too so that text isn't lost. Other fds
 // (asset files, saves) are untouched -- passed straight to the real write.
 ssize_t sts2_write_hook(int fd, const void *buf, size_t count) {
+  // Fake pipes (libc_shim.c): the write end swallows, the read end refuses.
+  if (sts2_is_fake_pipe_fd(fd)) {
+    if (!sts2_fake_pipe_is_write_end(fd)) { errno = EBADF; return -1; }
+    return (ssize_t)count;
+  }
   if ((fd == 1 || fd == 2) && buf && count)
     debugPrintf("[fd%d] %.*s\n", fd, (int)count, (const char *)buf);
   return write(fd, buf, count);
@@ -896,7 +902,9 @@ int dladdr(const void *addr, void *info) { (void)addr; (void)info; return 0; } /
 int execv(const char *path, char *const argv[]) { (void)path; (void)argv; errno = ENOSYS; return -1; }
 int flock(int fd, int operation) { (void)fd; (void)operation; return 0; }
 int prctl(int option, ...) { (void)option; return 0; }
-int pipe2(int pipefd[2], int flags) { (void)pipefd; (void)flags; errno = ENOSYS; return -1; }
+// Was ENOSYS, which made .NET's console init throw and abort the game. Now a
+// synthetic pipe; see sts2_pipe2 in libc_shim.c.
+int pipe2(int pipefd[2], int flags) { return sts2_pipe2(pipefd, flags); }
 
 uid_t geteuid(void) { return 0; }
 

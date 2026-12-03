@@ -1816,7 +1816,7 @@ static const DynLibFunction dynlib_functions[] = {
   { "select", (uintptr_t)&proc_enosys },
   { "sendfile", (uintptr_t)&proc_enosys },
   { "dup2", (uintptr_t)&proc_enosys },
-  { "pipe", (uintptr_t)&proc_enosys },
+  { "pipe", (uintptr_t)&sts2_pipe },   // synthetic; see libc_shim.c
   { "popen", (uintptr_t)&net_null },
   { "pclose", (uintptr_t)&proc_enosys },
 
@@ -2060,7 +2060,7 @@ static const DynLibFunction dynlib_functions[] = {
   { "execv", (uintptr_t)&execv },
   { "flock", (uintptr_t)&flock },
   { "prctl", (uintptr_t)&prctl },
-  { "pipe2", (uintptr_t)&pipe2 },
+  { "pipe2", (uintptr_t)&sts2_pipe2 },   // synthetic; .NET console init needs it
   { "geteuid", (uintptr_t)&geteuid },
   { "getpwuid_r", (uintptr_t)&getpwuid_r },
   { "getrusage", (uintptr_t)&getrusage },

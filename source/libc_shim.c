@@ -606,6 +606,49 @@ static int is_urandom_file(const void *f) { return f == (const void *)&urandom_m
 // exactly one place.
 int sts2_is_urandom_fd(int fd) { return fd == URANDOM_FD; }
 
+// pipe / pipe2: a pipe that exists and never carries anything.
+//
+// .NET needs one to exist. The first Console write runs
+// ConsolePal.EnsureConsoleInitialized -> SystemNative_InitializeTerminalAnd-
+// SignalHandling, which creates a pipe for its signal-forwarding thread and
+// throws when that fails. Both entries returned ENOSYS, so the game died on
+// its first Console write -- unhandled, so RaiseFailFastException -> abort():
+//
+//   [fd2] System.ComponentModel.Win32Exception (88): Function not implemented
+//            at System.ConsolePal.EnsureInitializedCore()
+//
+// Horizon has no pipes and delivers no signals, so nothing would ever be
+// written to this pipe. The read end reports end-of-file at once, which .NET's
+// SignalHandlerLoop takes as "write end closed": its thread returns. The write
+// end accepts and discards. Same synthetic-fd technique as URANDOM_FD:
+// read_fake, lseek_fake, close_fake and sts2_write_hook answer these numbers
+// themselves, so newlib never sees an fd it did not issue.
+//
+// Even offsets are read ends, odd offsets write ends.
+#define FAKE_PIPE_FD_BASE  0x7F10000
+#define FAKE_PIPE_FD_LIMIT 0x7F20000
+static int s_fake_pipe_next;
+
+int sts2_is_fake_pipe_fd(int fd) {
+  return fd >= FAKE_PIPE_FD_BASE && fd < FAKE_PIPE_FD_LIMIT;
+}
+int sts2_fake_pipe_is_write_end(int fd) {
+  return sts2_is_fake_pipe_fd(fd) && ((fd - FAKE_PIPE_FD_BASE) & 1);
+}
+
+int sts2_pipe2(int fds[2], int flags) {
+  (void)flags;   // O_CLOEXEC / O_NONBLOCK: nothing to exec, nothing to block on
+  if (!fds) { errno = EFAULT; return -1; }
+  const int n = __atomic_fetch_add(&s_fake_pipe_next, 2, __ATOMIC_RELAXED);
+  if (FAKE_PIPE_FD_BASE + n + 1 >= FAKE_PIPE_FD_LIMIT) { errno = EMFILE; return -1; }
+  fds[0] = FAKE_PIPE_FD_BASE + n;
+  fds[1] = FAKE_PIPE_FD_BASE + n + 1;
+  debugPrintf("[pipe] fake pipe %#x/%#x (read end: EOF, write end: discards)\n",
+              fds[0], fds[1]);
+  return 0;
+}
+int sts2_pipe(int fds[2]) { return sts2_pipe2(fds, 0); }
+
 // chdir.
 //
 // Every other path-taking POSIX call in the import table goes through a
@@ -1060,6 +1103,10 @@ ssize_t read_fake(int fd, void *dst, size_t count) {
     }
     return (ssize_t)count;
   }
+  if (sts2_is_fake_pipe_fd(fd)) {
+    if (sts2_fake_pipe_is_write_end(fd)) { errno = EBADF; return -1; }
+    return 0;   // end-of-file: nothing is ever written to a fake pipe
+  }
   ObbFd *o = obb_find(fd);
   if (!o) return read(fd, dst, count);
   mutexLock(&o->lock);
@@ -1099,6 +1146,7 @@ off_t lseek_fake(int fd, off_t off, int whence) {
   // fail, because a caller that treats -1 as "this fd is broken" will discard
   // it. Reporting position 0 is what a real character device does.
   if (fd == URANDOM_FD) return 0;
+  if (sts2_is_fake_pipe_fd(fd)) { errno = ESPIPE; return -1; }   // as a real pipe
   ObbFd *o = obb_find(fd);
   if (!o) return lseek(fd, off, whence);
   mutexLock(&o->lock);
@@ -1113,6 +1161,7 @@ off_t lseek_fake(int fd, off_t off, int whence) {
 
 int close_fake(int fd) {
   if (fd == URANDOM_FD) return 0;
+  if (sts2_is_fake_pipe_fd(fd)) return 0;
   ObbFd *o = obb_find(fd);
   if (o) { mutexLock(&s_obb_table_lock); o->fd = -1; mutexUnlock(&s_obb_table_lock); }
   return close(fd);

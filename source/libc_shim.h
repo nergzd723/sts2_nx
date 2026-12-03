@@ -47,6 +47,13 @@ int sigismember_fake(const void *set, int sig);
 // See libc_shim.c -- its absence broke the shader cache.
 int chdir_fake(const char *path);
 
+// pipe/pipe2: synthetic fds -- the read end is at EOF, the write end
+// discards. .NET's console init needs a pipe to exist; see libc_shim.c.
+int sts2_pipe(int fds[2]);
+int sts2_pipe2(int fds[2], int flags);
+int sts2_is_fake_pipe_fd(int fd);
+int sts2_fake_pipe_is_write_end(int fd);
+
 int sigemptyset_fake(void *set);
 int pthread_sigmask_fake(int how, const void *set, void *oldset);
 
