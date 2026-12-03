@@ -13,11 +13,17 @@ loaded in place of the JIT the engine would otherwise expect.
 
 ## Install & run
 
-You need the `.pck` from a Steam install, plus four libraries from the Android
-APK. Copy the `.nro` to your SD card and place the game files next to it:
+You need the `.pck` from a Steam install, plus the engine libraries, FMOD,
+`assets/` and `GodotSharp.dll` from the Android launcher APK
+([Ekyso/StS2-Launcher](https://github.com/Ekyso/StS2-Launcher)). Copy the
+`.nro` to your SD card and place the game files next to it.
 
-https://github.com/Ekyso/StS2-Launcher
-You need latest .apk (v0.3.14) from Cinderbox Discord
+**The APK must be v0.3.14**, which is only posted on the Cinderbox Discord
+(the invite is in the launcher's GitHub README). The newest *GitHub* release,
+0.2.0, does not work: it has no `lib/arm64-v8a/libassembly-store.so` to take
+`GodotSharp.dll` from, its notes say it supports game v0.98.x only, and this
+wrapper's fake Android layer was built against v0.3.14's engine and Java
+classes.
 
 ```
 sdmc:/switch/sts2_nx          <- any folder name under /switch/ works
